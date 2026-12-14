@@ -1,0 +1,690 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern,graphicx,geometry,xcolor,caption,fancyhdr,tabularx,booktabs,float,longtable,listings}
+\usepackage{xurl,etoolbox,xltabular}
+\AtBeginEnvironment{xltabular}{\footnotesize}
+\AtBeginEnvironment{tabularx}{\small}
+\usepackage[unicode,hidelinks]{hyperref}
+\geometry{margin=20mm,headheight=15pt}
+\definecolor{accent}{HTML}{000000}
+
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{0pt}{-2ex plus -1ex minus -.2ex}{1ex}{\large\bfseries\color{accent}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{0pt}{-2ex plus -1ex minus -.2ex}{1ex}{\normalsize\bfseries\color{accent}}}
+\makeatother
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small RSS | Lab Capstone}
+\fancyhead[R]{\small Option 1: Wi-Fi IDS detection pack for Wazuh}
+\fancyfoot[C]{\small\thepage}
+\setlength{\emergencystretch}{3em}
+\captionsetup{hypcap=false,font=small,labelfont=bf,skip=5pt}
+
+\lstset{basicstyle=\small\ttfamily,breaklines=true,columns=fullflexible,frame=single,framesep=4pt,showstringspaces=false}
+
+\newcommand{\shot}[3]{%
+  \begin{center}
+    \includegraphics[width=\linewidth,height=#3\textheight,keepaspectratio]{images/#1}
+    \captionof{figure}{#2}
+  \end{center}
+}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+% Empty frame that marks where a screenshot will be inserted later.
+% To insert it: put the file in images/ and replace \placeholder{...}{...} with \shot{FILE.png}{caption}{0.3}
+\newcommand{\placeholder}[2]{%
+  \begin{center}
+    \fbox{\parbox[c][0.22\textheight][c]{0.9\linewidth}{\centering\small\textit{Screenshot to insert here:}\\[2mm]\texttt{images/#1}}}
+    \captionof{figure}{#2}
+  \end{center}
+}
+
+\newcommand{\authorone}{\textit{Oprea Andreea Alexandra}}
+\newcommand{\emailone}{\textit{andreea.oprea1005@stud.etti.upb.ro}}
+\newcommand{\facultyone}{\textit{SMICES}}
+
+\begin{document}
+
+\thispagestyle{empty}
+\begin{center}
+\vspace*{18mm}
+{\LARGE\bfseries Lab Capstone Report - Radio Systems Security}\par
+\vspace{4mm}
+{\large Option 1: Wi-Fi IDS detection pack for Wazuh}\par
+\vspace{10mm}
+{\large\authorone}\par
+\vspace{2mm}
+\emailone\par
+\vspace{2mm}
+\facultyone\par
+\end{center}
+
+\clearpage
+\renewcommand{\contentsname}{Contents}
+\setcounter{tocdepth}{2}
+\tableofcontents
+\clearpage
+
+%======================================================================
+\section{Question and answer}
+
+\textbf{Question.} Can a small set of Wazuh decoders and rules turn wireless-sensor events into alerts an analyst can trust, firing on attacks and staying silent on normal radio activity?
+
+\textbf{Answer.} Yes, within the limits of a simulated sensor. The pack (7 decoders, 13 rules, IDs 100200--100212) passed \textbf{47 of 47} regression cases through \code{wazuh-logtest} (\code{results/report.txt}). A tuning rule (stretch goal) then silenced the one benign line that still alerted, keeping 47/47 with the corrected expectation. Replayed live, the corpus produced \textbf{38 alerts, 6 of them at level 12 or higher}, and 0 alerts from the 9 benign lines. The sustained-deauth rule, set to \code{frequency=5}, fired on exactly the \textbf{5th} event and again on the \textbf{10th}. The chain rule, set to \code{frequency=2}, fired on the \textbf{2nd} event of a different type on the same BSSID.
+
+%======================================================================
+\section{Setup}
+
+Everything ran on one VM, the Wazuh OVA from Sessions 1--2, in VirtualBox on a Windows host. The host reached it over the host-only network at 192.168.56.101 (SSH and dashboard). No real radio or real network was touched: the ``sensor'' is a set of syslog lines written to a file that the manager watches.
+
+\shot{TOPOLOGY.png}{Topology: live path and regression path, all on the Wazuh VM (192.168.56.101).}{0.16}
+
+The live path tests the pack as the manager runs it; the regression path tests the same decoders and rules line by line, with expected results.
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|l|X|X|}
+\hline
+\textbf{Component} & \textbf{Version / value} & \textbf{Role in this option} \\
+\hline
+Wazuh manager, indexer, dashboard & 4.14.8 (OVA; banner of \code{wazuh-logtest}) & decoders, rules, alerts, Threat Hunting \\
+\hline
+VM operating system & Amazon Linux 2023 (2023.12.20260917), from \code{/etc/os-release} & hosts the manager \\
+\hline
+Python & system \code{python3} on the VM & regression script \code{tools/run_corpus.py} \\
+\hline
+Ubuntu VM, Mininet-WiFi, Suricata & not used & Option 1 needs only the Wazuh VM \\
+\hline
+Sensor host name in every line & \code{widsensor-oprea} & required by Task 1 \\
+\hline
+Watched log file & \code{/var/log/wids-lab.log} (syslog format) & live path, as in Session 2, Step 9 \\
+\hline
+\end{tabularx}
+\caption{Environment and versions.}
+\end{table}
+
+%======================================================================
+\section{Method}
+
+The pack has four parts: a log format, decoders, rules, and a regression test with its corpus. All files are in the evidence ZIP (\code{decoders/}, \code{rules/}, \code{corpus/}, \code{tools/}).
+
+\subsection{Log format (Task 1)}
+
+Every line is \code{<Mon dd hh:mm:ss> widsensor-oprea WIDS: event=<type> sensor=<id> <fields>}. Values contain no spaces. The parent decoder keys on the program name \code{WIDS}. One child decoder per event type selects the line with a \code{prematch} on \code{event=<type>} and extracts that type's fields.
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|l|X|X|}
+\hline
+\textbf{Event type} & \textbf{Fields extracted} & \textbf{Meaning} \\
+\hline
+\code{deauth_flood} & sensor, srcmac, bssid, channel, count, window & \code{count} deauthentication frames from \code{srcmac} against \code{bssid} in \code{window} \\
+\hline
+\code{unknown_bssid} & sensor, bssid, ssid, channel, security, signal, known\_ssid & AP not in the inventory; \code{known_ssid=yes} if it uses one of our SSIDs \\
+\hline
+\code{ssid_security_mismatch} & sensor, bssid, ssid, channel, expected, seen & our SSID seen with another security type \\
+\hline
+\code{channel_change} & sensor, bssid, ssid, old\_channel, new\_channel, reason & a known BSSID moved channel (reason dfs / manual / unknown) \\
+\hline
+\code{sensor_offline} & sensor, target, last\_seen & collector reports sensor \code{target} silent for \code{last_seen} s \\
+\hline
+\code{heartbeat} & sensor, uptime & sensor alive (benign) \\
+\hline
+\code{client_disassoc} & sensor, srcmac, bssid, channel, reason & client left an AP (802.11 reason code) \\
+\hline
+\end{tabularx}
+\caption{Sensor log format: seven event types.}
+\end{table}
+
+\subsection{Rules and severity (Task 2)}
+
+IDs start at 100200, so they do not collide with 100100/100101 from Sessions 2--3. Severity bands: 0 = recorded only, 3--6 low, 7--11 medium, 12--14 high (Session 1 bands, as the dashboard groups them).
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|l|l|X|X|}
+\hline
+\textbf{Rule} & \textbf{Level} & \textbf{Fires on} & \textbf{Why this level} \\
+\hline
+100200 & 0 & every decoded WIDS line & base rule, like 5700 for sshd; never alerts alone \\
+\hline
+100201 & 5 & \code{deauth_flood}, count below 100 & a few deauths are normal (clients leaving, idle timeouts) \\
+\hline
+100202 & 10 & \code{deauth_flood}, count 100 or more & 100+ frames in one window is far above normal management traffic \\
+\hline
+100203 & 4 & \code{unknown_bssid}, foreign SSID & neighbouring networks appear all the time \\
+\hline
+100204 & 12 & \code{unknown_bssid} advertising our SSID & the evil-twin pattern \\
+\hline
+100205 & 11 & our SSID seen as OPEN, WEP or WPA & a downgrade lures clients; a misconfigured AP gives the same line, so just below high \\
+\hline
+100206 & 3 & \code{channel_change} & DFS and auto channel selection move APs legitimately \\
+\hline
+100207 & 8 & \code{sensor_offline} & that area is now unmonitored: failure, tampering or jamming \\
+\hline
+100208 & 0 & \code{heartbeat} & nothing to do \\
+\hline
+100209 & 0 & \code{client_disassoc}, reason 3 or 8 & ordinary leaving and roaming \\
+\hline
+100210 & 12 & 5 deauth events, same BSSID, 60 s & a sustained deauth campaign is a denial of service \\
+\hline
+100211 & 13 & 2 different anomaly types, same BSSID, 120 s & two independent signs on one BSSID point to a cloned AP \\
+\hline
+100212 & 0 & \code{channel_change} with reason dfs (child of 100206) & DFS radar avoidance is expected; added by the stretch goal (Section 4.6) \\
+\hline
+\end{tabularx}
+\caption{Rules, levels and justification against the Session 1 severity bands.}
+\end{table}
+
+A child rule refines its parent (100202 under 100201, 100204 under 100203). Wazuh evaluates the deepest matching child, so one line produces exactly one alert.
+
+\subsection{Correlation rules (Task 3)}
+
+Both correlation rules count earlier matches of a group of rules on the same BSSID:
+
+\begin{lstlisting}[language=XML]
+<rule id="100210" level="12" frequency="5" timeframe="60">
+  <if_matched_group>wids_deauth</if_matched_group>
+  <same_field>bssid</same_field> ...
+<rule id="100211" level="13" frequency="2" timeframe="120">
+  <if_matched_group>wids_bssid_anomaly</if_matched_group>
+  <same_field>bssid</same_field>
+  <different_field>event</different_field> ...
+\end{lstlisting}
+
+The anomaly group holds deauth (100201/100202), security mismatch (100205) and channel change (100206).
+
+To predict the trigger point, I read \code{wazuh-analysisd} in the Wazuh source, tag v4.14.7. \code{rules.c} stores \code{frequency - 2}. \code{eventinfo.c} (\code{Search_LastSids} / \code{Search_LastGroups}) counts only previous matching events, then needs one more. So \code{frequency = F} fires on the F-th event, the current one included. After a firing, the current event and the most recent counted event are marked, and the search stops at a marked event. The next firing therefore needs F new events.
+
+\subsection{MITRE ATT\&CK mapping (Task 4)}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|l|l|X|}
+\hline
+\textbf{Rule(s)} & \textbf{Mapped} & \textbf{One-line reason} \\
+\hline
+100201, 100202, 100210 & T1498 Network Denial of Service & deauth frames knock clients off the network; in ICS terms T1695.003 Block Communications: Wi-Fi is closer \\
+\hline
+100204, 100205, 100211 & T1557.004 Evil Twin & an AP impersonating our SSID, or an open copy of it, is this sub-technique; T1669 Wi-Fi Networks fits if the goal is initial access \\
+\hline
+100207 & T1562 Impair Defenses & a silent sensor is a defence that no longer sees; a weak fit, because the cause may be a power failure \\
+\hline
+100203, 100206 & none & a neighbour's AP or a channel change is not adversary behaviour on its own \\
+\hline
+\end{tabularx}
+\caption{MITRE ATT\&CK mapping of the rules.}
+\end{table}
+
+No technique covers 802.11 management-frame abuse (deauth/disassoc) as such. A dedicated technique would need the data sources ``802.11 management frames'' and ``WIDS sensor'', and would treat deauth as a precursor to handshake capture and evil-twin attacks. Today that behaviour is spread over T1498, T1669 and ICS T1695.003.
+
+\subsection{Test corpus and regression script (Task 5)}
+
+\code{corpus/corpus.txt} holds 47 lines in five blocks, each line with its expected rule ID or \code{none}. Every block uses its own BSSIDs, so one block cannot trigger a correlation in another.
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|l|l|X|}
+\hline
+\textbf{Block} & \textbf{Lines} & \textbf{Purpose} \\
+\hline
+A & 9 & benign or malformed lines that must stay silent: heartbeats, roaming, upgrade to WPA3, unknown type, missing field, wrong program \\
+\hline
+B & 16 & one line per single-event rule, with boundaries (99 vs 100 deauths) \\
+\hline
+S & 10 & 10 deauths on one BSSID: sustained rule expected at events 5 and 10 \\
+\hline
+N & 5 & 4 deauths on one BSSID + 1 on another: sustained rule must not fire \\
+\hline
+C & 7 & chains on one BSSID (must fire) and two negatives (same type twice; other type on another BSSID) \\
+\hline
+\end{tabularx}
+\caption{Structure of the regression corpus.}
+\end{table}
+
+\code{tools/run_corpus.py} sends all 47 lines to ONE \code{wazuh-logtest -d} process, so the correlation state carries across lines, as in the manager. It reads the JSON reply that \code{-d} prints for each line, compares rule ID and the \code{alert} flag with the expected value, and prints PASS or FAIL. It writes \code{results/report.txt}, \code{results/results.csv} and the raw output \code{results/logtest_raw.txt}.
+
+\subsection{Commands in run order}
+
+\begin{lstlisting}
+scp -r .\wids-pack wazuh-user@192.168.56.101:~      # from Windows PowerShell
+ssh wazuh-user@192.168.56.101
+cd ~/wids-pack
+bash set_surname.sh oprea                            # host name widsensor-oprea in every line
+sudo bash install.sh                                 # backup, install, analysisd -t, restart
+sudo /var/ossec/bin/wazuh-logtest                    # manual check with one line
+sudo python3 tools/run_corpus.py                     # regression test, 47 cases
+sudo bash send_live.sh                               # live: 47 lines, 1 per second
+\end{lstlisting}
+
+\code{install.sh} copies the files to \code{/var/ossec/etc/decoders/wids_pack_decoders.xml} and \code{/var/ossec/etc/rules/wids_pack_rules.xml}. On this VM the Session 2 \code{localfile} block for \code{/var/log/wids-lab.log} was missing, so the script added it. It then validated the configuration with \code{wazuh-analysisd -t} and restarted the manager. \code{send_live.sh} replaces each line's timestamp with the current time.
+
+%======================================================================
+\section{Results}
+
+All 47 regression cases passed, and the live replay produced the same alerts in the dashboard. Each number below names the file or screen it comes from.
+
+\subsection{Manual check with one line}
+
+One flood line (128 deauths) was decoded by \code{wids-pack} into eight fields. It matched rule 100202 at level 10, with MITRE T1498, tactic Impact (Figure~\ref{fig:LOGTEST}).
+
+
+\subsection{Regression test (Task 5)}
+
+Run on 2026-12-14 at 09:40:12 UTC: \textbf{PASSED 47/47, FAILED 0} (\code{results/report.txt}; full output in \code{results/logtest_raw.txt}).
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|X|l|l|l|}
+\hline
+\textbf{Expected result} & \textbf{Corpus lines} & \textbf{Passed} & \textbf{Source} \\
+\hline
+none (no alert) & 9 & 9 & \code{results/results.csv}, block A \\
+\hline
+100201 deauth, low & 17 & 17 & \code{results/results.csv} \\
+\hline
+100202 deauth flood & 3 & 3 & \code{results/results.csv} \\
+\hline
+100203 unknown AP & 2 & 2 & \code{results/results.csv} \\
+\hline
+100204 evil twin & 2 & 2 & \code{results/results.csv} \\
+\hline
+100205 security downgrade & 3 & 3 & \code{results/results.csv} \\
+\hline
+100206 channel change & 5 & 5 & \code{results/results.csv} \\
+\hline
+100207 sensor offline & 2 & 2 & \code{results/results.csv} \\
+\hline
+100210 sustained deauth & 2 & 2 & \code{results/results.csv}, block S \\
+\hline
+100211 attack chain & 2 & 2 & \code{results/results.csv}, block C \\
+\hline
+\textbf{Total} & \textbf{47} & \textbf{47} & \code{results/report.txt} \\
+\hline
+\end{tabularx}
+\caption{Regression results per expected rule.}
+\end{table}
+
+The boundary cases behaved as designed: 99 deauths stayed at 100201 and 100 deauths reached 100202 (B03, B04). A mismatch towards WPA3, an unknown event type and a line without \code{count} all stopped at the level-0 base rule (A05--A07). The line from program \code{WIDSX} was not decoded at all (A08: ``No decoder matched'', \code{results/logtest_raw.txt}). The script output is in Figure~\ref{fig:CORPUS}.
+
+
+\subsection{Correlation trigger counts (Task 3)}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|X|l|X|X|X|}
+\hline
+\textbf{Rule} & \textbf{frequency} & \textbf{Predicted from source} & \textbf{Measured, logtest} & \textbf{Measured, live} \\
+\hline
+100210 sustained deauth & 5 & 5th event, then 10th & S05 (event 5), S10 (event 10) & 11:42:55.935 and 11:43:00.842, the 5th and 10th deauth of block S \\
+\hline
+100211 attack chain & 2 & 2nd event of another type & C02 (event 2 of chain 1), C04 (event 2 of chain 2) & 11:43:08.577 and 11:43:10.578 \\
+\hline
+\end{tabularx}
+\caption{Configured frequency versus measured trigger point (\texttt{results/report.txt}; Figure~\ref{fig:events}).}
+\end{table}
+
+The measured trigger equals the configured frequency for both rules. Events 6--9 of block S stayed single alerts (100201), which confirms that a firing needs F new events. Four deauths on one BSSID (block N) never fired 100210, and neither did a second channel change on the same BSSID (C06). The 100210 alert also carries \code{previous_output} with the four earlier lines (\code{results/logtest_raw.txt}), so the analyst sees the whole burst.
+
+\subsection{Live alerts in the dashboard (Task 6)}
+
+\code{send_live.sh} appended the 47 lines to \code{/var/log/wids-lab.log} at one line per second. Threat Hunting, last 24 hours, query \code{rule.groups:wids_pack}, showed \textbf{38 hits}, of which \textbf{6 at level 12 or above}. That equals the 47 lines minus the 9 level-0 lines. Every alert shows \code{predecoder.hostname = widsensor-oprea} and \code{decoder.name = wids-pack}, and its \code{location} is \code{/var/log/wids-lab.log} (Figure~\ref{fig:events}).
+
+\shot{DASHBOARD.png}{Threat Hunting, query \texttt{rule.groups:wids\_pack}, last 24 h: 38 alerts, 6 at level 12+.}{0.22}
+
+
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|X|X|l|X|}
+\hline
+\textbf{Saved search} & \textbf{Query} & \textbf{Hits (24 h)} & \textbf{Who uses it, when} \\
+\hline
+Wi-Fi attacks (high 12+) & \texttt{rule.groups:wids\_pack and rule.level >= 12} & 6 & the on-duty analyst, at triage and at every shift handover \\
+\hline
+Wi-Fi correlated incidents & \nolinkurl{rule.groups:wids_correlation} & 4 & incident response, to open one case per chain instead of reading single events \\
+\hline
+\end{tabularx}
+\caption{The two saved searches a team would reuse.}
+\end{table}
+
+Both searches are saved in the Threat Hunting toolbar, next to the Session 1 searches (Figures~\ref{fig:SEARCH_HIGH12} and~\ref{fig:SAVED_SEARCHES}); one expanded 100211 alert is in Figure~\ref{fig:ALERT_100211}.
+
+
+
+\subsection{MITRE view}
+
+The MITRE ATT\&CK dashboard lists the pack's alerts under Network Denial of Service (T1498, tactic Impact) and Impair Defenses (T1562, Defense Evasion). The seven alerts mapped to T1557.004 (rules 100204, 100205, 100211) do not appear there (Figure~\ref{fig:MITRE}); Section 5 explains why.
+
+
+\subsection{Stretch goal: a rule that fired on a benign line, tuned}
+
+Rule 100206 raised a level-3 alert on a benign line, and one new level-0 rule removed it without hiding anything else: \textbf{46/47 before, 47/47 after}.
+
+\textbf{The false positive.} Case B13 is a channel change with \code{reason=dfs}. DFS (Dynamic Frequency Selection) forces an AP off a channel when it detects radar, so the move is expected radio behaviour. Rule 100206 still alerted on it at level 3. I changed B13's expected result from 100206 to \code{none}, as a benign line should be.
+
+\textbf{The tuning.} A child rule of 100206 records DFS channel changes at level 0. Because Wazuh keeps the deepest matching child, a DFS line now ends at 100212, and no alert is generated. Any other reason (\code{unknown}, \code{manual}) still ends at 100206.
+
+\begin{lstlisting}[language=XML]
+<rule id="100212" level="0">
+  <if_sid>100206</if_sid>
+  <field name="reason">^dfs$</field>
+  <description>WIDS: bssid $(bssid) changed channel because of DFS (expected, no alert)</description>
+  <group>wids_tuned,</group>
+</rule>
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|X|X|X|}
+\hline
+\textbf{Case} & \textbf{Before tuning} (\nolinkurl{results_before/report.txt}) & \textbf{After tuning} (\nolinkurl{results_after/report.txt}) \\
+\hline
+B13 channel change, reason dfs & 100206, level 3, FAIL (expected none) & 100212, level 0, PASS \\
+\hline
+B14 channel change, reason unknown & 100206, level 3, PASS & 100206, level 3, PASS \\
+\hline
+C04 chain: deauth then channel change & 100211, level 13, PASS & 100211, level 13, PASS \\
+\hline
+C05, C06 channel changes on one BSSID & 100206, PASS & 100206, PASS \\
+\hline
+\textbf{Total} & \textbf{PASSED 46/47, FAILED 1} & \textbf{PASSED 47/47, FAILED 0} \\
+\hline
+\end{tabularx}
+\caption{Regression report before and after the tuning rule.}
+\end{table}
+
+The correlation triggers did not move: 100210 still fired at events 5 and 10, and 100211 at C02 and C04, in both runs (Figures~\ref{fig:STRETCH_BEFORE} and~\ref{fig:STRETCH_AFTER}).
+
+
+
+\textbf{What the tuning costs.} The rule trusts the sensor's \code{reason} field. An attacker who can make a cloned AP's channel change look like DFS, or who can write to the log, would get that event suppressed. A DFS change also no longer counts towards the chain rule 100211, because level-0 events are not kept for correlation. A stricter version would accept \code{dfs} only for 5 GHz DFS channels (52--144), where radar avoidance actually applies.
+
+%======================================================================
+\section{Analysis and limits}
+
+\textbf{What the evidence shows.} On the defined format, the pack separates attack patterns from normal radio life deterministically. All 9 benign or malformed lines stayed silent, and every malicious pattern raised the rule designed for it. The correlation rules count exactly as configured: frequency F fires on the F-th matching event, in \code{wazuh-logtest} and in the live manager alike. A firing ``consumes'' the events it counted, so a 10-event burst gives two alerts, not six.
+
+\textbf{MITRE IDs that Wazuh does not know are dropped, not shown bare.} The capstone text expects T1669, T1557.004 and T1695.003 to appear as a bare ID with no tactic name. On 4.14.8 that is not what happens. For every 100204, 100205 and 100211 alert, analysisd logged \code{WARNING: Mitre Technique ID 'T1557.004' not found in database.} and the alert left without any \code{rule.mitre} field (\code{results/logtest_raw.txt}). In the dashboard their \code{rule.mitre.id} column is empty, and the MITRE view shows only T1498 and T1562. The mapping therefore lives in the rule file and in this report, not in the SOC's ATT\&CK coverage view. Two ways out: add the parent technique T1557 Adversary-in-the-Middle to the rule (not yet tested: logtest would show whether this database knows it), or update the manager's ATT\&CK database.
+
+\textbf{What the evidence does not show.}
+
+\begin{itemize}
+    \item \textbf{Detection of real radio attacks.} The sensor is simulated; the pack is only as good as the sensor that writes the lines. A real WIDS sensor (e.g.\ Kismet) would need its own decoder.
+    \item \textbf{Thresholds on real traffic.} The 100-frame flood threshold and the 5-in-60\,s window are design choices, not measured from real networks. A slow deauth (4 events a minute) stays under the sustained rule, a blind spot accepted for fewer false alarms.
+    \item \textbf{Rate of false alarms over time.} The corpus has 9 benign lines; a real sensor emits thousands per day. Low-level alerts (100203, 100206) would be frequent and need tuning, as the DFS case in Section 4.6 shows.
+    \item \textbf{Silence of a sensor.} Rule 100207 alerts only when a collector reports the outage. Wazuh correlates events, not their absence, so a sensor that dies silently with no collector goes unnoticed.
+    \item \textbf{Correlation across different BSSIDs.} 100211 links events on the same BSSID only. A real evil twin usually has its own BSSID, different from the AP being deauthenticated, so the classic ``deauth the real AP, then advertise a twin'' attack produces two separate alerts, not one chain.
+    \item \textbf{Trust in the sensor.} Anyone who can write to \code{/var/log/wids-lab.log}, or send syslog as \code{WIDS}, can inject or suppress alerts. The lines are not authenticated.
+\end{itemize}
+
+%======================================================================
+\section{Problems log}
+
+{\renewcommand{\arraystretch}{1.1}
+\begin{xltabular}{\textwidth}{|l|X|X|X|}
+\caption{Problems met during the capstone and how they were solved.}\\
+\hline
+\textbf{\#} & \textbf{What went wrong} & \textbf{Error text / symptom} & \textbf{What I tried, what worked} \\
+\hline
+\endfirsthead
+\hline
+\textbf{\#} & \textbf{What went wrong} & \textbf{Error text / symptom} & \textbf{What I tried, what worked} \\
+\hline
+\endhead
+1 & \nolinkurl{scp} started from the wrong folder & prompt was inside \texttt{E:\textbackslash RSS\textbackslash wids-pack}, so \texttt{.\textbackslash wids-pack} did not exist there & checked with \nolinkurl{dir}; \texttt{cd ..} to \texttt{E:\textbackslash RSS}, then \texttt{scp} again \\
+\hline
+2 & Regression script printed nothing for a few seconds; it looked hung & first reply 6.5 s after start (09:40:05 to 09:40:11, \nolinkurl{results/logtest_raw.txt}) & waited; nothing to fix: the first logtest session after a restart loads the whole ruleset, later lines took about 2 ms each \\
+\hline
+3 & Session 2 watched file not configured on this VM & \texttt{Added localfile} \nolinkurl{/var/log/wids-lab.log} \texttt{to ossec.conf} & \nolinkurl{install.sh} adds the block only when missing and validates with \texttt{wazuh-analysisd -t} before restarting \\
+\hline
+4 & Session 2 decoder could compete for program \nolinkurl{WIDS} & risk of two parent decoders on one program name & \nolinkurl{install.sh} moves a \nolinkurl{wids-lab} decoder/rules to a backup folder; not triggered on this VM \\
+\hline
+5 & Unclear how many events \texttt{frequency} needs (Session 2: ``about 5--6'') & documentation ambiguous & read \nolinkurl{rules.c} and \nolinkurl{eventinfo.c}; the prediction (F-th event, then F new) matched logtest and live \\
+\hline
+6 & Evil-twin alerts show no MITRE ID & \texttt{WARNING: Mitre Technique ID 'T1557.004' not found in database.} & checked the alert JSON and the dashboard; documented as a finding (Section 5) \\
+\hline
+7 & \nolinkurl{set_surname.sh} reported 48 lines, not 47 & \texttt{corpus lines with the new host name: 48} & read the corpus: one comment line also holds the host name; the 47 test lines are correct \\
+\hline
+\end{xltabular}
+}
+
+\section{Clean-up proof and references}
+
+\subsection{Clean-up}
+
+After the demo, the pack is removed and the manager restarts with its original configuration. The first backup made by \nolinkurl{install.sh} holds the original \nolinkurl{ossec.conf}, so restoring it also removes the watched-file block. A VirtualBox snapshot taken before installation is the fallback.
+
+\begin{lstlisting}
+BK=$(sudo sh -c 'ls -d /var/ossec/etc/wids-pack-backup-* | head -n 1')
+sudo cp -a "$BK/ossec.conf" /var/ossec/etc/ossec.conf
+sudo rm -f /var/ossec/etc/decoders/wids_pack_decoders.xml \
+           /var/ossec/etc/rules/wids_pack_rules.xml /var/log/wids-lab.log
+sudo /var/ossec/bin/wazuh-analysisd -t && sudo systemctl restart wazuh-manager
+# proof
+sudo ls /var/ossec/etc/decoders /var/ossec/etc/rules
+sudo grep -c 'wids-lab.log' /var/ossec/etc/ossec.conf
+sudo systemctl status wazuh-manager --no-pager | head -3
+\end{lstlisting}
+
+The clean-up screenshot is in Appendix C.
+
+\subsection{References}
+
+{\small
+\begin{itemize}\setlength{\itemsep}{1pt}
+    \item Wazuh 4.14 documentation: \href{https://documentation.wazuh.com/4.14/user-manual/ruleset/rules/custom.html}{Custom rules}, \href{https://documentation.wazuh.com/4.14/user-manual/ruleset/ruleset-xml-syntax/rules.html}{Rules syntax}, \href{https://documentation.wazuh.com/4.14/user-manual/ruleset/decoders/custom.html}{Custom decoders}, \href{https://documentation.wazuh.com/4.14/user-manual/capabilities/log-data-collection/monitoring-log-files.html}{Monitoring log files} (links as given in the capstone Resources list).
+    \item Wazuh source code, tag v4.14.7: \href{https://github.com/wazuh/wazuh/blob/v4.14.7/src/analysisd/rules.c}{\nolinkurl{src/analysisd/rules.c}} (frequency stored as F $-$ 2), \href{https://github.com/wazuh/wazuh/blob/v4.14.7/src/analysisd/eventinfo.c}{\nolinkurl{src/analysisd/eventinfo.c}} (\nolinkurl{Search_LastSids}, \nolinkurl{Search_LastGroups}), \href{https://github.com/wazuh/wazuh/blob/v4.14.7/framework/scripts/wazuh_logtest.py}{\nolinkurl{framework/scripts/wazuh_logtest.py}} (the \nolinkurl{-d} reply format used by the test script).
+    \item MITRE ATT\&CK: \href{https://attack.mitre.org/techniques/T1498/}{T1498 Network Denial of Service}, \href{https://attack.mitre.org/techniques/T1557/004/}{T1557.004 Evil Twin}, \href{https://attack.mitre.org/techniques/T1669/}{T1669 Wi-Fi Networks}, \href{https://attack.mitre.org/techniques/T1562/}{T1562 Impair Defenses}, ICS \href{https://attack.mitre.org/techniques/T1695/003/}{T1695.003 Block Communications: Wi-Fi}.
+    \item Course material: Session 1 home assignments (severity bands, saved searches), Session 2 lab (wids-lab decoder, rules 100100/100101, watched log file).
+\end{itemize}
+}
+
+%======================================================================
+\clearpage
+\appendix
+\section{Full regression results}
+
+All 47 corpus cases with expected and actual outcome, from \code{results/results.csv} (run 2026-12-14 09:40:12 UTC, before the stretch-goal tuning). ``none'' = no alert was generated (no rule, or a level-0 rule).
+
+{\small
+\renewcommand{\arraystretch}{1.15}
+\begin{longtable}{|l|l|l|l|l|p{0.45\textwidth}|}
+\hline
+\textbf{Case} & \textbf{Expected} & \textbf{Actual rule} & \textbf{Level} & \textbf{Result} & \textbf{What the line tests} \\
+\hline
+\endhead
+A01 & none & 100208 & 0 & PASS & heartbeat from sensor 01 \\
+\hline
+A02 & none & 100208 & 0 & PASS & heartbeat from sensor 02 \\
+\hline
+A03 & none & 100209 & 0 & PASS & client roams away (reason 8) \\
+\hline
+A04 & none & 100209 & 0 & PASS & client leaves (reason 3) \\
+\hline
+A05 & none & 100200 & 0 & PASS & security mismatch towards stronger (WPA3) \\
+\hline
+A06 & none & 100200 & 0 & PASS & unknown event type (not in the pack) \\
+\hline
+A07 & none & 100200 & 0 & PASS & malformed deauth line (count missing) \\
+\hline
+A08 & none & -- & -- & PASS & other program, same text (not decoded by pack) \\
+\hline
+A09 & none & 100200 & 0 & PASS & client disassoc with unusual reason (recorded) \\
+\hline
+B01 & 100201 & 100201 & 5 & PASS & 3 deauths (low) \\
+\hline
+B02 & 100201 & 100201 & 5 & PASS & 12 deauths (low) \\
+\hline
+B03 & 100201 & 100201 & 5 & PASS & 99 deauths (boundary, still low) \\
+\hline
+B04 & 100202 & 100202 & 10 & PASS & 100 deauths (boundary, flood) \\
+\hline
+B05 & 100202 & 100202 & 10 & PASS & 128 deauths (flood) \\
+\hline
+B06 & 100202 & 100202 & 10 & PASS & 2500 deauths (flood) \\
+\hline
+B07 & 100203 & 100203 & 4 & PASS & neighbour AP, foreign SSID \\
+\hline
+B08 & 100203 & 100203 & 4 & PASS & neighbour AP, open, foreign SSID \\
+\hline
+B09 & 100204 & 100204 & 12 & PASS & unknown BSSID with our SSID (evil twin) \\
+\hline
+B10 & 100204 & 100204 & 12 & PASS & unknown BSSID with our SSID, open \\
+\hline
+B11 & 100205 & 100205 & 11 & PASS & our SSID seen OPEN (downgrade) \\
+\hline
+B12 & 100205 & 100205 & 11 & PASS & our SSID seen WEP (downgrade) \\
+\hline
+B13 & 100206 & 100206 & 3 & PASS & channel change after DFS \\
+\hline
+B14 & 100206 & 100206 & 3 & PASS & channel change, unknown reason \\
+\hline
+B15 & 100207 & 100207 & 8 & PASS & sensor ws03 silent 300 s \\
+\hline
+B16 & 100207 & 100207 & 8 & PASS & sensor ws04 silent 900 s \\
+\hline
+S01 & 100201 & 100201 & 5 & PASS & sustained no. 1 \\
+\hline
+S02 & 100201 & 100201 & 5 & PASS & sustained no. 2 \\
+\hline
+S03 & 100201 & 100201 & 5 & PASS & sustained no. 3 \\
+\hline
+S04 & 100201 & 100201 & 5 & PASS & sustained no. 4 \\
+\hline
+S05 & 100210 & 100210 & 12 & PASS & sustained no. 5 , correlation fires \\
+\hline
+S06 & 100201 & 100201 & 5 & PASS & sustained no. 6 \\
+\hline
+S07 & 100201 & 100201 & 5 & PASS & sustained no. 7 \\
+\hline
+S08 & 100201 & 100201 & 5 & PASS & sustained no. 8 \\
+\hline
+S09 & 100201 & 100201 & 5 & PASS & sustained no. 9 \\
+\hline
+S10 & 100210 & 100210 & 12 & PASS & sustained no. 10 , fires again \\
+\hline
+N01 & 100201 & 100201 & 5 & PASS & below threshold no. 1 \\
+\hline
+N02 & 100201 & 100201 & 5 & PASS & below threshold no. 2 \\
+\hline
+N03 & 100201 & 100201 & 5 & PASS & below threshold no. 3 \\
+\hline
+N04 & 100201 & 100201 & 5 & PASS & below threshold no. 4 \\
+\hline
+N05 & 100201 & 100201 & 5 & PASS & 5th deauth but on a different BSSID \\
+\hline
+C01 & 100206 & 100206 & 3 & PASS & chain 1: channel change \\
+\hline
+C02 & 100211 & 100211 & 13 & PASS & chain 1: same BSSID now OPEN , chain fires \\
+\hline
+C03 & 100201 & 100201 & 5 & PASS & chain 2: deauth on a BSSID \\
+\hline
+C04 & 100211 & 100211 & 13 & PASS & chain 2: same BSSID changes channel , fires \\
+\hline
+C05 & 100206 & 100206 & 3 & PASS & negative: channel change on BSSID X \\
+\hline
+C06 & 100206 & 100206 & 3 & PASS & negative: same type again on X (no chain) \\
+\hline
+C07 & 100205 & 100205 & 11 & PASS & negative: other type but on BSSID Y (no chain) \\
+\hline
+\end{longtable}
+}
+
+\section{Evidence ZIP contents}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{|l|X|}
+\hline
+\textbf{Path} & \textbf{Content} \\
+\hline
+\code{decoders/wids_pack_decoders.xml} & parent + 7 child decoders \\
+\hline
+\code{rules/wids_pack_rules.xml} & rules 100200--100212 \\
+\hline
+\code{corpus/corpus.txt} & 47 test lines with expected results \\
+\hline
+\code{tools/run_corpus.py} & regression script \\
+\hline
+\code{results/}, \code{results_before/}, \code{results_after/} & test output of 2026-12-14 and of the stretch goal (report, CSV, raw logtest output) \\
+\hline
+\code{install.sh}, \code{send_live.sh}, \code{set_surname.sh}, \code{README.md} & install, live feed, host name, commands in run order \\
+\hline
+\code{docs/DESIGN.md} & design notes \\
+\hline
+\code{screenshots/} & all figures of this report (Appendix C) \\
+\hline
+\end{tabularx}
+\caption{Contents of the evidence ZIP.}
+\end{table}
+
+
+\clearpage
+\section{Screenshots}
+
+All screenshots were taken on 2026-12-14 on the Wazuh VM (host name \code{widsensor-oprea} in every alert).
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/EVENTS.png}
+\captionof{figure}{Events list: every alert carries host name \texttt{widsensor-oprea}; 100210 and 100211 visible with their times.}\label{fig:events}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/LOGTEST.png}
+\captionof{figure}{Manual \texttt{wazuh-logtest} check: decoder wids-pack, rule 100202, level 10, T1498.}\label{fig:LOGTEST}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/CORPUS.png}
+\captionof{figure}{Regression script output (first part); the full table is in Appendix A and \texttt{results/report.txt}.}\label{fig:CORPUS}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/ALERT_100211.png}
+\captionof{figure}{One 100211 alert expanded: level 13, frequency 2, bssid 02:E0:00:00:00:02, read from \texttt{/var/log/wids-lab.log}.}\label{fig:ALERT_100211}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/SEARCH_HIGH12.png}
+\captionof{figure}{Saved search ``Wi-Fi attacks (high 12+)'': 6 hits.}\label{fig:SEARCH_HIGH12}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/SAVED_SEARCHES.png}
+\captionof{figure}{Saved queries list; ``Wi-Fi correlated incidents'' returns 4 hits.}\label{fig:SAVED_SEARCHES}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/MITRE.png}
+\captionof{figure}{MITRE ATT\&CK dashboard, last 24 h. It also counts alerts from earlier sessions (Session 1 agent); the pack contributes Network Denial of Service and Impair Defenses.}\label{fig:MITRE}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/STRETCH_BEFORE.png}
+\captionof{figure}{Before tuning: B13 expected none, got 100206 (level 3); PASSED 46/47.}\label{fig:STRETCH_BEFORE}
+\end{center}
+
+\begin{center}
+\includegraphics[width=\linewidth,height=0.4\textheight,keepaspectratio]{images/STRETCH_AFTER.png}
+\captionof{figure}{After tuning: B13 ends at 100212 (level 0, no alert); PASSED 47/47.}\label{fig:STRETCH_AFTER}
+\end{center}
+
+\placeholder{CLEANUP.png}{Clean-up proof: no \texttt{wids\_pack\_*.xml} files left, no watched file in \texttt{ossec.conf}, manager active, the flood line no longer decoded.}
+
+\end{document}

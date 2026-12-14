@@ -1,0 +1,150 @@
+<!--
+  WIDS detection pack - rules (Radio Systems Security capstone, Option 1)
+  Install to: /var/ossec/etc/rules/wids_pack_rules.xml
+  Rule IDs 100200-100211 (Sessions 2 and 3 use 100100/100101).
+
+  Severity bands used (Wazuh dashboard / Session 1):
+    0     = recorded, no alert
+    3-6   = low       (informational, normal radio life)
+    7-11  = medium    (worth a look in the shift)
+    12-14 = high      (likely attack, triage now)
+
+  Note on frequency (verified in wazuh-analysisd source, rules.c and eventinfo.c):
+  the engine stores frequency-2 and searches only PREVIOUS events, so a rule
+  with frequency="F" fires on the F-th matching event. Events already counted
+  by a firing are marked, so the next firing needs F new events.
+-->
+
+<group name="wireless,wids_pack,">
+
+  <!-- Base: every decoded WIDS line. Level 0: recorded, never alerts on its own. -->
+  <rule id="100200" level="0">
+    <decoded_as>wids-pack</decoded_as>
+    <description>WIDS: sensor event (base rule)</description>
+  </rule>
+
+  <!-- ===================== single-event rules ===================== -->
+
+  <!-- deauth_flood, small count: clients leaving and APs kicking idle clients also send deauths -->
+  <rule id="100201" level="5">
+    <if_sid>100200</if_sid>
+    <field name="event">^deauth_flood$</field>
+    <description>WIDS: $(count) deauthentication frames in $(window) on bssid $(bssid) (channel $(channel))</description>
+    <mitre>
+      <id>T1498</id>
+    </mitre>
+    <group>wids_deauth,wids_bssid_anomaly,</group>
+  </rule>
+
+  <!-- deauth_flood, 100 or more frames in one window: far beyond normal management traffic -->
+  <rule id="100202" level="10">
+    <if_sid>100201</if_sid>
+    <field name="count" type="pcre2">^[1-9][0-9]{2,}$</field>
+    <description>WIDS: deauthentication flood, $(count) frames in $(window) on bssid $(bssid) from $(srcmac)</description>
+    <mitre>
+      <id>T1498</id>
+    </mitre>
+    <group>wids_deauth,wids_bssid_anomaly,</group>
+  </rule>
+
+  <!-- unknown_bssid with a foreign SSID: usually a neighbour's network -->
+  <rule id="100203" level="4">
+    <if_sid>100200</if_sid>
+    <field name="event">^unknown_bssid$</field>
+    <description>WIDS: unknown access point $(bssid) ssid $(ssid) on channel $(channel)</description>
+    <group>wids_unknown_ap,</group>
+  </rule>
+
+  <!-- unknown_bssid advertising one of OUR SSIDs: evil twin / rogue AP -->
+  <rule id="100204" level="12">
+    <if_sid>100203</if_sid>
+    <field name="known_ssid">^yes$</field>
+    <description>WIDS: possible evil twin - unknown bssid $(bssid) advertises authorized ssid $(ssid) ($(security), signal $(signal))</description>
+    <mitre>
+      <id>T1557.004</id>
+    </mitre>
+    <group>wids_unknown_ap,wids_evil_twin,</group>
+  </rule>
+
+  <!-- ssid_security_mismatch: our SSID seen with WEAKER security than the inventory says -->
+  <rule id="100205" level="11">
+    <if_sid>100200</if_sid>
+    <field name="event">^ssid_security_mismatch$</field>
+    <field name="seen">^OPEN$|^WEP$|^WPA$</field>
+    <description>WIDS: ssid $(ssid) on bssid $(bssid) seen as $(seen), expected $(expected) - security downgrade</description>
+    <mitre>
+      <id>T1557.004</id>
+    </mitre>
+    <group>wids_bssid_anomaly,wids_evil_twin,</group>
+  </rule>
+
+  <!-- channel_change: often DFS or auto channel selection, so low on its own -->
+  <rule id="100206" level="3">
+    <if_sid>100200</if_sid>
+    <field name="event">^channel_change$</field>
+    <description>WIDS: bssid $(bssid) ($(ssid)) changed channel $(old_channel) to $(new_channel), reason $(reason)</description>
+    <group>wids_bssid_anomaly,</group>
+  </rule>
+
+  <!-- sensor_offline: we are blind in that area; could be failure, tampering or jamming -->
+  <rule id="100207" level="8">
+    <if_sid>100200</if_sid>
+    <field name="event">^sensor_offline$</field>
+    <description>WIDS: sensor $(target) silent for $(last_seen)s (reported by $(sensor))</description>
+    <mitre>
+      <id>T1562</id>
+    </mitre>
+    <group>wids_sensor_health,</group>
+  </rule>
+
+  <!-- heartbeat: sensor alive, recorded only -->
+  <rule id="100208" level="0">
+    <if_sid>100200</if_sid>
+    <field name="event">^heartbeat$</field>
+    <description>WIDS: sensor $(sensor) heartbeat</description>
+    <group>wids_sensor_health,</group>
+  </rule>
+
+  <!-- client_disassoc with reason 3 (leaving) or 8 (roaming): ordinary client behaviour, recorded only -->
+  <rule id="100209" level="0">
+    <if_sid>100200</if_sid>
+    <field name="event">^client_disassoc$</field>
+    <field name="reason">^3$|^8$</field>
+    <description>WIDS: client $(srcmac) left bssid $(bssid) (reason $(reason))</description>
+  </rule>
+
+  <!-- Tuning (stretch goal): channel changes caused by DFS radar detection are expected radio behaviour -->
+  <rule id="100212" level="0">
+    <if_sid>100206</if_sid>
+    <field name="reason">^dfs$</field>
+    <description>WIDS: bssid $(bssid) changed channel because of DFS (expected, no alert)</description>
+    <group>wids_tuned,</group>
+  </rule>
+
+  <!-- ===================== correlation rules ===================== -->
+
+  <!-- Sustained deauth: 5 deauth events on the same BSSID within 60 s -->
+  <rule id="100210" level="12" frequency="5" timeframe="60">
+    <if_matched_group>wids_deauth</if_matched_group>
+    <same_field>bssid</same_field>
+    <description>WIDS: sustained deauthentication against bssid $(bssid) - possible Wi-Fi denial of service</description>
+    <mitre>
+      <id>T1498</id>
+    </mitre>
+    <group>wids_correlation,</group>
+  </rule>
+
+  <!-- Attack chain: two DIFFERENT anomaly types on the same BSSID within 120 s
+       (e.g. channel change + open security on the same BSSID = cloned AP) -->
+  <rule id="100211" level="13" frequency="2" timeframe="120">
+    <if_matched_group>wids_bssid_anomaly</if_matched_group>
+    <same_field>bssid</same_field>
+    <different_field>event</different_field>
+    <description>WIDS: multiple anomaly types on bssid $(bssid) within 120 s - possible AP impersonation chain</description>
+    <mitre>
+      <id>T1557.004</id>
+    </mitre>
+    <group>wids_correlation,</group>
+  </rule>
+
+</group>

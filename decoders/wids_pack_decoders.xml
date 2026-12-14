@@ -1,0 +1,71 @@
+<!--
+  WIDS detection pack - decoders (Radio Systems Security capstone, Option 1)
+  Install to: /var/ossec/etc/decoders/wids_pack_decoders.xml
+
+  Line format (syslog, one event per line):
+    <Mon dd hh:mm:ss> widsensor-<surname> WIDS: event=<type> sensor=<id> <type-specific key=value fields>
+
+  Parent decoder: selects lines whose program name is WIDS.
+  Child decoders: one per event type. The prematch picks the type and the
+  regex extracts that type's fields. Rules use <decoded_as>wids-pack</decoded_as>.
+-->
+
+<decoder name="wids-pack">
+  <program_name>^WIDS$</program_name>
+</decoder>
+
+<!-- 1. deauth_flood: deauthentication frames counted by the sensor in a window -->
+<decoder name="wids-pack-deauth">
+  <parent>wids-pack</parent>
+  <prematch>^event=deauth_flood </prematch>
+  <regex>^event=(deauth_flood) sensor=(\S+) src=(\S+) bssid=(\S+) channel=(\d+) count=(\d+) window=(\S+)</regex>
+  <order>event,sensor,srcmac,bssid,channel,count,window</order>
+</decoder>
+
+<!-- 2. unknown_bssid: an access point that is not in the inventory -->
+<decoder name="wids-pack-unknown-bssid">
+  <parent>wids-pack</parent>
+  <prematch>^event=unknown_bssid </prematch>
+  <regex>^event=(unknown_bssid) sensor=(\S+) bssid=(\S+) ssid=(\S+) channel=(\d+) security=(\S+) signal=(\S+) known_ssid=(\w+)</regex>
+  <order>event,sensor,bssid,ssid,channel,security,signal,known_ssid</order>
+</decoder>
+
+<!-- 3. ssid_security_mismatch: an authorized SSID seen with another security type -->
+<decoder name="wids-pack-sec-mismatch">
+  <parent>wids-pack</parent>
+  <prematch>^event=ssid_security_mismatch </prematch>
+  <regex>^event=(ssid_security_mismatch) sensor=(\S+) bssid=(\S+) ssid=(\S+) channel=(\d+) expected=(\S+) seen=(\S+)</regex>
+  <order>event,sensor,bssid,ssid,channel,expected,seen</order>
+</decoder>
+
+<!-- 4. channel_change: a known BSSID moved to another channel -->
+<decoder name="wids-pack-channel-change">
+  <parent>wids-pack</parent>
+  <prematch>^event=channel_change </prematch>
+  <regex>^event=(channel_change) sensor=(\S+) bssid=(\S+) ssid=(\S+) old=(\d+) new=(\d+) reason=(\w+)</regex>
+  <order>event,sensor,bssid,ssid,old_channel,new_channel,reason</order>
+</decoder>
+
+<!-- 5. sensor_offline: the collector reports a sensor that stopped sending heartbeats -->
+<decoder name="wids-pack-sensor-offline">
+  <parent>wids-pack</parent>
+  <prematch>^event=sensor_offline </prematch>
+  <regex>^event=(sensor_offline) sensor=(\S+) target=(\S+) last_seen=(\d+)s</regex>
+  <order>event,sensor,target,last_seen</order>
+</decoder>
+
+<!-- 6. heartbeat: the sensor is alive (benign, no alert) -->
+<decoder name="wids-pack-heartbeat">
+  <parent>wids-pack</parent>
+  <prematch>^event=heartbeat </prematch>
+  <regex>^event=(heartbeat) sensor=(\S+) uptime=(\d+)s</regex>
+  <order>event,sensor,uptime</order>
+</decoder>
+
+<!-- 7. client_disassoc: a client left an AP (roaming is benign, no alert) -->
+<decoder name="wids-pack-disassoc">
+  <parent>wids-pack</parent>
+  <prematch>^event=client_disassoc </prematch>
+  <regex>^event=(client_disassoc) sensor=(\S+) src=(\S+) bssid=(\S+) channel=(\d+) reason=(\d+)</regex>
+  <order>event,sensor,srcmac,bssid,channel,reason</order>
+</decoder>

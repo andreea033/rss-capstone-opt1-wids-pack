@@ -1,0 +1,58 @@
+WIDS pack regression test - 2026-12-14 09:40:12
+corpus: /home/wazuh-user/wids-pack/corpus/corpus.txt   cases: 47
+
+case  expected actual   rule    lvl  result description
+----------------------------------------------------------------------------------------------------
+A01   none     none     100208    0  PASS   heartbeat from sensor 01
+A02   none     none     100208    0  PASS   heartbeat from sensor 02
+A03   none     none     100209    0  PASS   client roams away (reason 8)
+A04   none     none     100209    0  PASS   client leaves (reason 3)
+A05   none     none     100200    0  PASS   security mismatch towards STRONGER (WPA3)
+A06   none     none     100200    0  PASS   unknown event type (not in the pack)
+A07   none     none     100200    0  PASS   malformed deauth line (count missing)
+A08   none     none     -         -  PASS   other program, same text (not decoded by pack)
+A09   none     none     100200    0  PASS   client disassoc with unusual reason (recorded)
+B01   100201   100201   100201    5  PASS   3 deauths (low)
+B02   100201   100201   100201    5  PASS   12 deauths (low)
+B03   100201   100201   100201    5  PASS   99 deauths (boundary, still low)
+B04   100202   100202   100202   10  PASS   100 deauths (boundary, flood)
+B05   100202   100202   100202   10  PASS   128 deauths (flood)
+B06   100202   100202   100202   10  PASS   2500 deauths (flood)
+B07   100203   100203   100203    4  PASS   neighbour AP, foreign SSID
+B08   100203   100203   100203    4  PASS   neighbour AP, open, foreign SSID
+B09   100204   100204   100204   12  PASS   unknown BSSID with OUR SSID (evil twin)
+B10   100204   100204   100204   12  PASS   unknown BSSID with OUR SSID, open
+B11   100205   100205   100205   11  PASS   our SSID seen OPEN (downgrade)
+B12   100205   100205   100205   11  PASS   our SSID seen WEP (downgrade)
+B13   100206   100206   100206    3  PASS   channel change after DFS
+B14   100206   100206   100206    3  PASS   channel change, unknown reason
+B15   100207   100207   100207    8  PASS   sensor ws03 silent 300 s
+B16   100207   100207   100207    8  PASS   sensor ws04 silent 900 s
+S01   100201   100201   100201    5  PASS   sustained #1
+S02   100201   100201   100201    5  PASS   sustained #2
+S03   100201   100201   100201    5  PASS   sustained #3
+S04   100201   100201   100201    5  PASS   sustained #4
+S05   100210   100210   100210   12  PASS   sustained #5 -> correlation fires
+S06   100201   100201   100201    5  PASS   sustained #6
+S07   100201   100201   100201    5  PASS   sustained #7
+S08   100201   100201   100201    5  PASS   sustained #8
+S09   100201   100201   100201    5  PASS   sustained #9
+S10   100210   100210   100210   12  PASS   sustained #10 -> fires again
+N01   100201   100201   100201    5  PASS   below threshold #1
+N02   100201   100201   100201    5  PASS   below threshold #2
+N03   100201   100201   100201    5  PASS   below threshold #3
+N04   100201   100201   100201    5  PASS   below threshold #4
+N05   100201   100201   100201    5  PASS   5th deauth but on a DIFFERENT BSSID
+C01   100206   100206   100206    3  PASS   chain 1: channel change
+C02   100211   100211   100211   13  PASS   chain 1: same BSSID now OPEN -> chain fires
+C03   100201   100201   100201    5  PASS   chain 2: deauth on a BSSID
+C04   100211   100211   100211   13  PASS   chain 2: same BSSID changes channel -> fires
+C05   100206   100206   100206    3  PASS   negative: channel change on BSSID X
+C06   100206   100206   100206    3  PASS   negative: SAME type again on X (no chain)
+C07   100205   100205   100205   11  PASS   negative: other type but on BSSID Y (no chain)
+----------------------------------------------------------------------------------------------------
+PASSED 47/47   FAILED 0
+
+Correlation rules - measured trigger position inside each block
+  rule 100210 (frequency=5): fired 2x -> S05 (event #5 of block S), S10 (event #10 of block S)
+  rule 100211 (frequency=2): fired 2x -> C02 (event #2 of block C), C04 (event #4 of block C)

@@ -1,0 +1,67 @@
+# WIDS pack - regression corpus
+# Format:  case | block | expected | description | log line
+#   expected = the rule id that must generate the alert, or "none" (no alert:
+#              no rule, or only a level-0 rule).
+# All lines go through ONE wazuh-logtest session, in this order, so the
+# correlation rules see the earlier lines. Every block uses its own BSSIDs,
+# so one block cannot trigger a correlation in another.
+# The host name widsensor-oprea is replaced by set_surname.sh.
+
+# ---------- Block A: single events, benign ----------
+A01 | A | none   | heartbeat from sensor 01                        | Dec 15 10:00:01 widsensor-oprea WIDS: event=heartbeat sensor=ws01 uptime=3600s
+A02 | A | none   | heartbeat from sensor 02                        | Dec 15 10:00:02 widsensor-oprea WIDS: event=heartbeat sensor=ws02 uptime=7200s
+A03 | A | none   | client roams away (reason 8)                    | Dec 15 10:00:03 widsensor-oprea WIDS: event=client_disassoc sensor=ws01 src=11:22:33:44:55:66 bssid=02:A0:00:00:00:01 channel=6 reason=8
+A04 | A | none   | client leaves (reason 3)                        | Dec 15 10:00:04 widsensor-oprea WIDS: event=client_disassoc sensor=ws01 src=77:88:99:AA:BB:CC bssid=02:A0:00:00:00:02 channel=6 reason=3
+A05 | A | none   | security mismatch towards STRONGER (WPA3)       | Dec 15 10:00:05 widsensor-oprea WIDS: event=ssid_security_mismatch sensor=ws01 bssid=02:A0:00:00:00:03 ssid=RSS-CORP channel=36 expected=WPA2 seen=WPA3
+A06 | A | none   | unknown event type (not in the pack)            | Dec 15 10:00:06 widsensor-oprea WIDS: event=firmware_update sensor=ws01 version=1.4.3
+A07 | A | none   | malformed deauth line (count missing)           | Dec 15 10:00:07 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:A0:00:00:00:04 channel=6 window=10s
+A08 | A | none   | other program, same text (not decoded by pack)  | Dec 15 10:00:08 widsensor-oprea WIDSX: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:A0:00:00:00:05 channel=6 count=500 window=10s
+A09 | A | none   | client disassoc with unusual reason (recorded)  | Dec 15 10:00:09 widsensor-oprea WIDS: event=client_disassoc sensor=ws02 src=11:22:33:44:55:77 bssid=02:A0:00:00:00:06 channel=11 reason=4
+
+# ---------- Block B: single events that must alert ----------
+B01 | B | 100201 | 3 deauths (low)                                 | Dec 15 10:01:01 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:B0:00:00:00:01 channel=6 count=3 window=10s
+B02 | B | 100201 | 12 deauths (low)                                | Dec 15 10:01:02 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:B0:00:00:00:02 channel=6 count=12 window=10s
+B03 | B | 100201 | 99 deauths (boundary, still low)                | Dec 15 10:01:03 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:B0:00:00:00:03 channel=6 count=99 window=10s
+B04 | B | 100202 | 100 deauths (boundary, flood)                   | Dec 15 10:01:04 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:B0:00:00:00:04 channel=6 count=100 window=10s
+B05 | B | 100202 | 128 deauths (flood)                             | Dec 15 10:01:05 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:B0:00:00:00:05 channel=6 count=128 window=10s
+B06 | B | 100202 | 2500 deauths (flood)                            | Dec 15 10:01:06 widsensor-oprea WIDS: event=deauth_flood sensor=ws02 src=AA:BB:CC:44:55:66 bssid=02:B0:00:00:00:06 channel=11 count=2500 window=10s
+B07 | B | 100203 | neighbour AP, foreign SSID                      | Dec 15 10:01:07 widsensor-oprea WIDS: event=unknown_bssid sensor=ws01 bssid=02:B0:00:00:00:07 ssid=CafeNet channel=1 security=WPA2 signal=-78 known_ssid=no
+B08 | B | 100203 | neighbour AP, open, foreign SSID                | Dec 15 10:01:08 widsensor-oprea WIDS: event=unknown_bssid sensor=ws02 bssid=02:B0:00:00:00:08 ssid=Guest-Lobby channel=11 security=OPEN signal=-81 known_ssid=no
+B09 | B | 100204 | unknown BSSID with OUR SSID (evil twin)         | Dec 15 10:01:09 widsensor-oprea WIDS: event=unknown_bssid sensor=ws01 bssid=02:B0:00:00:00:09 ssid=RSS-CORP channel=6 security=WPA2 signal=-42 known_ssid=yes
+B10 | B | 100204 | unknown BSSID with OUR SSID, open               | Dec 15 10:01:10 widsensor-oprea WIDS: event=unknown_bssid sensor=ws02 bssid=02:B0:00:00:00:0A ssid=RSS-CORP channel=11 security=OPEN signal=-40 known_ssid=yes
+B11 | B | 100205 | our SSID seen OPEN (downgrade)                  | Dec 15 10:01:11 widsensor-oprea WIDS: event=ssid_security_mismatch sensor=ws01 bssid=02:B0:00:00:00:0B ssid=RSS-CORP channel=6 expected=WPA2 seen=OPEN
+B12 | B | 100205 | our SSID seen WEP (downgrade)                   | Dec 15 10:01:12 widsensor-oprea WIDS: event=ssid_security_mismatch sensor=ws02 bssid=02:B0:00:00:00:0C ssid=RSS-CORP channel=1 expected=WPA2 seen=WEP
+B13 | B | none   | channel change after DFS                        | Dec 15 10:01:13 widsensor-oprea WIDS: event=channel_change sensor=ws01 bssid=02:B0:00:00:00:0D ssid=RSS-CORP old=52 new=36 reason=dfs
+B14 | B | 100206 | channel change, unknown reason                  | Dec 15 10:01:14 widsensor-oprea WIDS: event=channel_change sensor=ws01 bssid=02:B0:00:00:00:0E ssid=RSS-CORP old=6 new=11 reason=unknown
+B15 | B | 100207 | sensor ws03 silent 300 s                        | Dec 15 10:01:15 widsensor-oprea WIDS: event=sensor_offline sensor=collector01 target=ws03 last_seen=300s
+B16 | B | 100207 | sensor ws04 silent 900 s                        | Dec 15 10:01:16 widsensor-oprea WIDS: event=sensor_offline sensor=collector01 target=ws04 last_seen=900s
+
+# ---------- Block S: sustained deauth, frequency=5, one BSSID ----------
+# Expected: fires on the 5th event; the 5th and 4th are then marked, so the
+# next firing needs 5 new events (10th). Events 6-9 stay single alerts.
+S01 | S | 100201 | sustained #1                                    | Dec 15 10:02:01 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=20 window=10s
+S02 | S | 100201 | sustained #2                                    | Dec 15 10:02:02 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=22 window=10s
+S03 | S | 100201 | sustained #3                                    | Dec 15 10:02:03 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=25 window=10s
+S04 | S | 100201 | sustained #4                                    | Dec 15 10:02:04 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=21 window=10s
+S05 | S | 100210 | sustained #5 -> correlation fires               | Dec 15 10:02:05 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=24 window=10s
+S06 | S | 100201 | sustained #6                                    | Dec 15 10:02:06 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=23 window=10s
+S07 | S | 100201 | sustained #7                                    | Dec 15 10:02:07 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=20 window=10s
+S08 | S | 100201 | sustained #8                                    | Dec 15 10:02:08 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=26 window=10s
+S09 | S | 100201 | sustained #9                                    | Dec 15 10:02:09 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=22 window=10s
+S10 | S | 100210 | sustained #10 -> fires again                    | Dec 15 10:02:10 widsensor-oprea WIDS: event=deauth_flood sensor=ws01 src=AA:BB:CC:11:22:33 bssid=02:C0:00:00:00:01 channel=6 count=25 window=10s
+
+# ---------- Block N: four deauths on another BSSID: must NOT reach the sustained rule ----------
+N01 | N | 100201 | below threshold #1                              | Dec 15 10:03:01 widsensor-oprea WIDS: event=deauth_flood sensor=ws02 src=AA:BB:CC:11:22:33 bssid=02:D0:00:00:00:01 channel=11 count=15 window=10s
+N02 | N | 100201 | below threshold #2                              | Dec 15 10:03:02 widsensor-oprea WIDS: event=deauth_flood sensor=ws02 src=AA:BB:CC:11:22:33 bssid=02:D0:00:00:00:01 channel=11 count=15 window=10s
+N03 | N | 100201 | below threshold #3                              | Dec 15 10:03:03 widsensor-oprea WIDS: event=deauth_flood sensor=ws02 src=AA:BB:CC:11:22:33 bssid=02:D0:00:00:00:01 channel=11 count=15 window=10s
+N04 | N | 100201 | below threshold #4                              | Dec 15 10:03:04 widsensor-oprea WIDS: event=deauth_flood sensor=ws02 src=AA:BB:CC:11:22:33 bssid=02:D0:00:00:00:01 channel=11 count=15 window=10s
+N05 | N | 100201 | 5th deauth but on a DIFFERENT BSSID             | Dec 15 10:03:05 widsensor-oprea WIDS: event=deauth_flood sensor=ws02 src=AA:BB:CC:11:22:33 bssid=02:D0:00:00:00:02 channel=11 count=15 window=10s
+
+# ---------- Block C: attack chain, frequency=2, different event types on one BSSID ----------
+C01 | C | 100206 | chain 1: channel change                         | Dec 15 10:04:01 widsensor-oprea WIDS: event=channel_change sensor=ws01 bssid=02:E0:00:00:00:01 ssid=RSS-CORP old=6 new=1 reason=unknown
+C02 | C | 100211 | chain 1: same BSSID now OPEN -> chain fires     | Dec 15 10:04:02 widsensor-oprea WIDS: event=ssid_security_mismatch sensor=ws01 bssid=02:E0:00:00:00:01 ssid=RSS-CORP channel=1 expected=WPA2 seen=OPEN
+C03 | C | 100201 | chain 2: deauth on a BSSID                      | Dec 15 10:04:03 widsensor-oprea WIDS: event=deauth_flood sensor=ws02 src=AA:BB:CC:11:22:33 bssid=02:E0:00:00:00:02 channel=11 count=40 window=10s
+C04 | C | 100211 | chain 2: same BSSID changes channel -> fires    | Dec 15 10:04:04 widsensor-oprea WIDS: event=channel_change sensor=ws02 bssid=02:E0:00:00:00:02 ssid=RSS-CORP old=11 new=6 reason=unknown
+C05 | C | 100206 | negative: channel change on BSSID X             | Dec 15 10:04:05 widsensor-oprea WIDS: event=channel_change sensor=ws01 bssid=02:E0:00:00:00:03 ssid=RSS-CORP old=1 new=6 reason=unknown
+C06 | C | 100206 | negative: SAME type again on X (no chain)       | Dec 15 10:04:06 widsensor-oprea WIDS: event=channel_change sensor=ws01 bssid=02:E0:00:00:00:03 ssid=RSS-CORP old=6 new=11 reason=unknown
+C07 | C | 100205 | negative: other type but on BSSID Y (no chain)  | Dec 15 10:04:07 widsensor-oprea WIDS: event=ssid_security_mismatch sensor=ws01 bssid=02:E0:00:00:00:04 ssid=RSS-CORP channel=11 expected=WPA2 seen=OPEN
