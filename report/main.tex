@@ -62,6 +62,8 @@
 \emailone\par
 \vspace{2mm}
 \facultyone\par
+\vspace{6mm}
+{\small\url{https://github.com/andreea033/rss-capstone-opt1-wids-pack}}\par
 \end{center}
 
 \clearpage
@@ -460,6 +462,8 @@ The correlation triggers did not move: 100210 still fired at events 5 and 10, an
 \hline
 7 & \nolinkurl{set_surname.sh} reported 48 lines, not 47 & \texttt{corpus lines with the new host name: 48} & read the corpus: one comment line also holds the host name; the 47 test lines are correct \\
 \hline
+8 & Manager did not restart after clean-up & \texttt{Couldn't create PID file: (No space left on device)}; \texttt{df -h} showed / at 100\% & \texttt{du} found 18 GB in \nolinkurl{/var/ossec/queue/vd} and \nolinkurl{vd_updater} (Wazuh vulnerability-detection feeds, not this pack); the pack files were already removed, so the proof was taken and the VM shut down \\
+\hline
 \end{xltabular}
 }
 
@@ -481,9 +485,11 @@ sudo grep -c 'wids-lab.log' /var/ossec/etc/ossec.conf
 sudo systemctl status wazuh-manager --no-pager | head -3
 \end{lstlisting}
 
-The clean-up screenshot is in Appendix C.
+The clean-up proof is in Appendix C (Figure~\ref{fig:cleanup}).
 
 \subsection{References}
+
+\textbf{Code and evidence (GitHub):} \url{https://github.com/andreea033/rss-capstone-opt1-wids-pack}
 
 {\small
 \begin{itemize}\setlength{\itemsep}{1pt}
@@ -607,6 +613,8 @@ C07 & 100205 & 100205 & 11 & PASS & negative: other type but on BSSID Y (no chai
 
 \section{Evidence ZIP contents}
 
+The same files are public at \url{https://github.com/andreea033/rss-capstone-opt1-wids-pack}.
+
 \begin{table}[H]
 \centering
 \renewcommand{\arraystretch}{1.1}
@@ -685,6 +693,9 @@ All screenshots were taken on 2026-12-14 on the Wazuh VM (host name \code{widsen
 \captionof{figure}{After tuning: B13 ends at 100212 (level 0, no alert); PASSED 47/47.}\label{fig:STRETCH_AFTER}
 \end{center}
 
-\placeholder{CLEANUP.png}{Clean-up proof: no \texttt{wids\_pack\_*.xml} files left, no watched file in \texttt{ossec.conf}, manager active, the flood line no longer decoded.}
+\begin{center}
+\includegraphics[width=\linewidth,height=0.3\textheight,keepaspectratio]{images/CLEANUP.png}
+\captionof{figure}{Clean-up proof (2026-12-14): only the original \texttt{local\_decoder.xml} and \texttt{local\_rules.xml} remain, and \texttt{ossec.conf} no longer watches \texttt{/var/log/wids-lab.log}.}\label{fig:cleanup}
+\end{center}
 
 \end{document}
